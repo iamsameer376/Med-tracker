@@ -33,10 +33,12 @@ function markNotificationSent(key: string): void {
   }
 }
 
+const BASE_URL = import.meta.env.BASE_URL || '/';
+
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;
   try {
-    return await navigator.serviceWorker.register('/sw.js');
+    return await navigator.serviceWorker.register(`${BASE_URL}sw.js`);
   } catch {
     return null;
   }
@@ -117,8 +119,8 @@ export async function showBrowserNotification(
         await reg.showNotification(title, {
           body,
           tag,
-          icon: '/icon.svg',
-          badge: '/icon.svg',
+          icon: `${BASE_URL}icon.svg`,
+          badge: `${BASE_URL}icon.svg`,
           requireInteraction: true,
         });
         return true;
@@ -128,7 +130,7 @@ export async function showBrowserNotification(
     new Notification(title, {
       body,
       tag,
-      icon: '/icon.svg',
+      icon: `${BASE_URL}icon.svg`,
     });
     return true;
   } catch {

@@ -1,5 +1,9 @@
-const CACHE_NAME = 'med-tracker-shell-v1';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_NAME = 'med-tracker-shell-v2';
+const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+
+function getIconUrl() {
+  return new URL('./icon.svg', self.registration.scope).href;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,13 +31,13 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        if (response.ok && (url.pathname === '/' || url.pathname.startsWith('/assets/'))) {
+        if (response.ok && (url.pathname.endsWith('/') || url.pathname.includes('/assets/'))) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/')))
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./')))
   );
 });
 
@@ -44,12 +48,13 @@ self.addEventListener('message', (event) => {
   const { title, body, tag } = data.payload || {};
   if (!title) return;
 
+  const iconUrl = getIconUrl();
   event.waitUntil(
     self.registration.showNotification(title, {
       body: body || '',
       tag: tag || 'med-tracker-reminder',
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: iconUrl,
+      badge: iconUrl,
       requireInteraction: true,
     })
   );
@@ -63,12 +68,13 @@ self.addEventListener('push', (event) => {
   } catch {
     payload.body = event.data.text();
   }
+  const iconUrl = getIconUrl();
   event.waitUntil(
     self.registration.showNotification(payload.title || 'Medicine & Meal Reminder', {
       body: payload.body || '',
       tag: payload.tag || 'med-tracker-push',
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: iconUrl,
+      badge: iconUrl,
       requireInteraction: true,
     })
   );
@@ -76,6 +82,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const targetUrl = self.registration.scope || './';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
@@ -84,7 +91,7 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
+        return self.clients.openWindow(targetUrl);
       }
       return undefined;
     })
