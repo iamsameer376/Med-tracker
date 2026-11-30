@@ -247,7 +247,7 @@ export function EditRecordModal({
                 clearEntry: mode === 'reset',
               })
             }
-            disabled={isSubmitting}
+            disabled={isSubmitting || (mode === 'complete' && !/^\d{2}:\d{2}$/.test(timeHHMM))}
             className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 py-3 text-lg font-bold text-white hover:bg-teal-800 disabled:opacity-50"
           >
             <Check className="h-5 w-5" />

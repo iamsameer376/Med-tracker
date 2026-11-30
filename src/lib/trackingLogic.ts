@@ -19,15 +19,24 @@ export function getLocalDateString(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function addDaysToDateString(dateStr: string, days: number): string {
+export function isValidDateString(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
   const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const safeStr = isValidDateString(dateStr) ? dateStr : getLocalDateString();
+  const [y, m, d] = safeStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   dt.setDate(dt.getDate() + days);
   return getLocalDateString(dt);
 }
 
 export function parseDateStringLocal(dateStr: string): Date {
-  const [y, m, d] = dateStr.split('-').map(Number);
+  const safeStr = isValidDateString(dateStr) ? dateStr : getLocalDateString();
+  const [y, m, d] = safeStr.split('-').map(Number);
   return new Date(y, m - 1, d, 0, 0, 0, 0);
 }
 

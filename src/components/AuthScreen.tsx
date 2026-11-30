@@ -56,7 +56,7 @@ export function AuthScreen({ onUseLocalMode, onAuthenticated }: AuthScreenProps)
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] p-4">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-[#F8FAFC] p-4">
       <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-8 shadow-xl border-2 border-slate-200">
         <div className="flex items-center gap-3">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-700 text-white">

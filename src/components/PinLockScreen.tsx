@@ -11,26 +11,32 @@ interface PinLockScreenProps {
 export function PinLockScreen({ userName, expectedPinHash, onUnlock }: PinLockScreenProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
 
   const handleDigit = async (digit: string) => {
-    if (pin.length >= 4) return;
+    if (checking || pin.length >= 4) return;
     const next = pin + digit;
     setPin(next);
     setError(null);
 
     if (next.length === 4) {
-      const hashed = await hashPin(next);
-      if (hashed === expectedPinHash) {
-        onUnlock();
-      } else {
-        setError('Wrong PIN. Please try again.');
-        setPin('');
+      setChecking(true);
+      try {
+        const hashed = await hashPin(next);
+        if (hashed === expectedPinHash) {
+          onUnlock();
+        } else {
+          setError('Wrong PIN. Please try again.');
+          setPin('');
+        }
+      } finally {
+        setChecking(false);
       }
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-slate-100 p-4">
       <div className="w-full max-w-sm rounded-3xl bg-white p-6 sm:p-8 shadow-xl border-2 border-slate-200 text-center">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-100 text-teal-800">
           <Lock className="h-8 w-8" aria-hidden="true" />

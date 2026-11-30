@@ -61,10 +61,11 @@ function buildExportRows(
 
 function escapeCsvCell(value: string): string {
   const sanitized = value.replace(/\r?\n/g, ' ');
-  if (sanitized.includes(',') || sanitized.includes('"')) {
-    return `"${sanitized.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@]/.test(sanitized) ? `'${sanitized}` : sanitized;
+  if (safe.includes(',') || safe.includes('"')) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return sanitized;
+  return safe;
 }
 
 export function exportHistoryToCsv(
@@ -101,7 +102,7 @@ export function exportHistoryToCsv(
     ),
   ];
 
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

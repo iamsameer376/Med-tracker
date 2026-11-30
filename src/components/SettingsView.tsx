@@ -19,7 +19,8 @@ import type {
   ScheduleItem,
   TrackingSettings,
 } from '../types/tracker';
-import { formatTime12Hour, isClockTime } from '../lib/trackingLogic';
+import { generateUuid } from '../lib/cryptoUtils';
+import { formatTime12Hour, isClockTime, isValidDateString } from '../lib/trackingLogic';
 import {
   getNotificationCapabilities,
   requestNotificationPermission,
@@ -80,6 +81,15 @@ export function SettingsView({
   const [schedInstructions, setSchedInstructions] = useState('');
 
   useEffect(() => {
+    setNameInput(profile.name);
+  }, [profile.name]);
+
+  useEffect(() => {
+    setStartDateInput(settings.start_date);
+    setDurationInput(String(settings.duration_days));
+  }, [settings.start_date, settings.duration_days]);
+
+  useEffect(() => {
     getNotificationCapabilities().then(setNotifCaps);
   }, []);
 
@@ -119,6 +129,10 @@ export function SettingsView({
   };
 
   const handleSaveTrackingPeriod = async () => {
+    if (!isValidDateString(startDateInput)) {
+      showToast('Please select a valid start date.');
+      return;
+    }
     const parsedDuration = Math.min(365, Math.max(1, Number(durationInput) || 30));
     await onUpdateSettings({
       ...settings,
@@ -185,7 +199,7 @@ export function SettingsView({
       const nextSort =
         schedule.reduce((max, s) => Math.max(max, s.sort_order), 0) + 1;
       setEditingItem({
-        id: crypto.randomUUID(),
+        id: generateUuid(),
         user_id: profile.id,
         medicine_name: '',
         activity_type: 'medicine',

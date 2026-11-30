@@ -4,6 +4,7 @@ import {
   DEFAULT_TRACKING_START_DATE,
   buildLocalDefaultSchedule,
 } from '../data/defaultSchedule';
+import { generateUuid, sha256Hex } from '../lib/cryptoUtils';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { addDaysToDateString, getLocalDateString } from '../lib/trackingLogic';
 import type {
@@ -40,11 +41,7 @@ function getDetectedTimezone(): string {
 }
 
 export async function hashPin(pin: string): Promise<string> {
-  const data = new TextEncoder().encode(`med-tracker-pin:${pin}`);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return sha256Hex(`med-tracker-pin:${pin}`);
 }
 
 function getLocalWorkspace(userId: string): UserWorkspaceData | null {
@@ -87,7 +84,7 @@ function enqueueMutation(userId: string, mutation: Omit<PendingMutation, 'id' | 
   const queue = getPendingQueue(userId);
   queue.push({
     ...mutation,
-    id: crypto.randomUUID(),
+    id: generateUuid(),
     createdAt: new Date().toISOString(),
   });
   savePendingQueue(userId, queue);
@@ -157,7 +154,7 @@ export function ensureTrackingRecordsExist(
       existingKeys.add(key);
 
       newRecords.push({
-        id: crypto.randomUUID(),
+        id: generateUuid(),
         user_id: workspace.profile.id,
         schedule_id: sched.id,
         activity_name: sched.medicine_name,
@@ -286,7 +283,7 @@ export async function loadWorkspace(
       settings = settingsRes.data as TrackingSettings;
     } else {
       settings = {
-        id: crypto.randomUUID(),
+        id: generateUuid(),
         user_id: userId,
         start_date: DEFAULT_TRACKING_START_DATE,
         duration_days: DEFAULT_TRACKING_DURATION_DAYS,
@@ -300,7 +297,7 @@ export async function loadWorkspace(
     let schedule = (schedRes.data || []) as ScheduleItem[];
     if (schedule.length === 0) {
       const seedsToInsert = DEFAULT_SCHEDULE_SEEDS.map((seed) => ({
-        id: crypto.randomUUID(),
+        id: generateUuid(),
         user_id: userId,
         medicine_name: seed.medicine_name,
         activity_type: seed.activity_type,
@@ -403,6 +400,50 @@ export async function persistTrackingRecord(
   return nextWorkspace;
 }
 
+export async function ensureAndPersistTodayRecords(
+  userId: string,
+  workspace: UserWorkspaceData,
+  todayStr: string,
+  isRemoteUser: boolean
+): Promise<UserWorkspaceData> {
+  const prevCount = workspace.records.length;
+  const ensured = ensureTrackingRecordsExist(workspace, todayStr);
+  if (ensured.records.length === prevCount) {
+    return workspace;
+  }
+
+  saveLocalWorkspace(userId, ensured);
+  const added = ensured.records.slice(prevCount);
+
+  if (isRemoteUser && isSupabaseConfigured && supabase && added.length > 0) {
+    if (navigator.onLine) {
+      const { error } = await supabase.from('daily_tracking').upsert(added, {
+        onConflict: 'user_id,schedule_id,scheduled_date',
+        ignoreDuplicates: true,
+      });
+      if (error) {
+        for (const rec of added) {
+          enqueueMutation(userId, {
+            table: 'daily_tracking',
+            action: 'upsert',
+            payload: rec as unknown as Record<string, unknown>,
+          });
+        }
+      }
+    } else {
+      for (const rec of added) {
+        enqueueMutation(userId, {
+          table: 'daily_tracking',
+          action: 'upsert',
+          payload: rec as unknown as Record<string, unknown>,
+        });
+      }
+    }
+  }
+
+  return ensured;
+}
+
 export async function persistScheduleItem(
   userId: string,
   item: ScheduleItem,
@@ -415,25 +456,36 @@ export async function persistScheduleItem(
     : [...workspace.schedule, item];
 
   const todayStr = getLocalDateString();
-  // Also update *future/unrecorded* today records for this schedule_id while preserving completed/past history!
-  const nextRecords = workspace.records.map((r) => {
-    if (
+  const removedRecordIds: string[] = [];
+
+  // Update unrecorded future/today records when active; remove unrecorded future/today records when paused,
+  // while always preserving completed, skipped, and past historical records.
+  const nextRecords: DailyTrackingRecord[] = [];
+  for (const r of workspace.records) {
+    const isUnrecordedFutureOrToday =
       r.schedule_id === item.id &&
       r.scheduled_date >= todayStr &&
       !r.actual_completion_time &&
-      r.status !== 'Skipped'
-    ) {
-      return {
+      r.status !== 'Skipped';
+
+    if (isUnrecordedFutureOrToday && !item.active) {
+      removedRecordIds.push(r.id);
+      continue;
+    }
+
+    if (isUnrecordedFutureOrToday && item.active) {
+      nextRecords.push({
         ...r,
         activity_name: item.medicine_name,
         activity_type: item.activity_type,
         scheduled_time: item.scheduled_time,
         instructions: item.instructions,
         updated_at: new Date().toISOString(),
-      };
+      });
+    } else {
+      nextRecords.push(r);
     }
-    return r;
-  });
+  }
 
   const baseWorkspace: UserWorkspaceData = {
     ...workspace,
@@ -444,6 +496,14 @@ export async function persistScheduleItem(
   saveLocalWorkspace(userId, ensured);
 
   if (isRemoteUser && isSupabaseConfigured && supabase) {
+    const touched = ensured.records.filter(
+      (r) =>
+        r.schedule_id === item.id &&
+        r.scheduled_date >= todayStr &&
+        !r.actual_completion_time &&
+        r.status !== 'Skipped'
+    );
+
     if (navigator.onLine) {
       const { error } = await supabase
         .from('medicine_schedule')
@@ -455,15 +515,36 @@ export async function persistScheduleItem(
           payload: item as unknown as Record<string, unknown>,
         });
       }
-      // Sync newly updated future unrecorded rows
-      const touched = ensured.records.filter(
-        (r) =>
-          r.schedule_id === item.id &&
-          r.scheduled_date >= todayStr &&
-          !r.actual_completion_time
-      );
+
+      if (removedRecordIds.length > 0) {
+        const { error: delErr } = await supabase
+          .from('daily_tracking')
+          .delete()
+          .in('id', removedRecordIds);
+        if (delErr) {
+          for (const id of removedRecordIds) {
+            enqueueMutation(userId, {
+              table: 'daily_tracking',
+              action: 'delete',
+              payload: { id },
+            });
+          }
+        }
+      }
+
       if (touched.length > 0) {
-        await supabase.from('daily_tracking').upsert(touched, { onConflict: 'id' });
+        const { error: touchErr } = await supabase
+          .from('daily_tracking')
+          .upsert(touched, { onConflict: 'id' });
+        if (touchErr) {
+          for (const rec of touched) {
+            enqueueMutation(userId, {
+              table: 'daily_tracking',
+              action: 'upsert',
+              payload: rec as unknown as Record<string, unknown>,
+            });
+          }
+        }
       }
     } else {
       enqueueMutation(userId, {
@@ -471,10 +552,64 @@ export async function persistScheduleItem(
         action: 'upsert',
         payload: item as unknown as Record<string, unknown>,
       });
+      for (const id of removedRecordIds) {
+        enqueueMutation(userId, {
+          table: 'daily_tracking',
+          action: 'delete',
+          payload: { id },
+        });
+      }
+      for (const rec of touched) {
+        enqueueMutation(userId, {
+          table: 'daily_tracking',
+          action: 'upsert',
+          payload: rec as unknown as Record<string, unknown>,
+        });
+      }
     }
   }
 
   return ensured;
+}
+
+export async function resetScheduleToDefault(
+  userId: string,
+  workspace: UserWorkspaceData,
+  isRemoteUser: boolean
+): Promise<UserWorkspaceData> {
+  const nowIso = new Date().toISOString();
+  const usedIds = new Set<string>();
+  const defaultItems: ScheduleItem[] = DEFAULT_SCHEDULE_SEEDS.map((seed) => {
+    const existing = workspace.schedule.find(
+      (s) => !usedIds.has(s.id) && s.sort_order === seed.sort_order
+    );
+    if (existing) usedIds.add(existing.id);
+
+    return {
+      id: existing ? existing.id : generateUuid(),
+      user_id: userId,
+      medicine_name: seed.medicine_name,
+      activity_type: seed.activity_type,
+      scheduled_time: seed.scheduled_time,
+      instructions: seed.instructions,
+      meal_dependency: seed.meal_dependency,
+      sort_order: seed.sort_order,
+      active: true,
+      created_at: existing ? existing.created_at : nowIso,
+      updated_at: nowIso,
+    };
+  });
+
+  // Pause any extra custom items outside the 11 defaults so history stays intact
+  const extraPaused: ScheduleItem[] = workspace.schedule
+    .filter((s) => !usedIds.has(s.id) && s.active)
+    .map((s) => ({ ...s, active: false, updated_at: nowIso }));
+
+  let current = workspace;
+  for (const item of [...extraPaused, ...defaultItems]) {
+    current = await persistScheduleItem(userId, item, current, isRemoteUser);
+  }
+  return current;
 }
 
 export async function persistSettings(

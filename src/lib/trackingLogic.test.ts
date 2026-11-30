@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SCHEDULE_SEEDS } from '../data/defaultSchedule';
+import { DEFAULT_SCHEDULE_SEEDS, buildLocalDefaultSchedule } from '../data/defaultSchedule';
+import { generateUuid, sha256Hex } from './cryptoUtils';
 import {
+  addDaysToDateString,
   calculateCompletionResult,
   calculateMonthlySummary,
   computeDayActivities,
+  getLocalDateString,
+  isValidDateString,
   pickNextActivity,
 } from './trackingLogic';
-import { createDefaultWorkspace, ensureTrackingRecordsExist } from '../services/storageService';
+import {
+  createDefaultWorkspace,
+  ensureTrackingRecordsExist,
+  persistScheduleItem,
+  resetScheduleToDefault,
+} from '../services/storageService';
 
 describe('Simple Medicine & Meal Tracker logic', () => {
   it('preserves the exact 11 medicines and meals in the default schedule', () => {
@@ -157,5 +166,70 @@ describe('Simple Medicine & Meal Tracker logic', () => {
     )!;
     expect(eveningNexpro.isWaitingForMeal).toBe(false);
     expect(eveningNexpro.computedStatus).toBe('Due');
+  });
+
+  it('generates valid UUIDs for default schedule and supports pausing without erasing history', async () => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const schedule = buildLocalDefaultSchedule('user-1');
+    for (const s of schedule) {
+      expect(s.id).toMatch(uuidRegex);
+    }
+    expect(generateUuid()).toMatch(uuidRegex);
+
+    const h1 = await sha256Hex('med-tracker-pin:1234');
+    const h2 = await sha256Hex('med-tracker-pin:1234');
+    expect(h1).toHaveLength(64);
+    expect(h1).toBe(h2);
+
+    const w = createDefaultWorkspace('test-pause-user');
+    const targetSched = w.schedule[0];
+    const todayStr = getLocalDateString();
+    const pastDate = addDaysToDateString(todayStr, -1);
+
+    // Add a completed historical record for yesterday that must stay preserved
+    w.records.push({
+      id: generateUuid(),
+      user_id: w.profile.id,
+      schedule_id: targetSched.id,
+      activity_name: targetSched.medicine_name,
+      activity_type: targetSched.activity_type,
+      scheduled_date: pastDate,
+      scheduled_time: targetSched.scheduled_time,
+      instructions: '',
+      actual_completion_time: new Date().toISOString(),
+      status: 'Taken',
+      delay_minutes: 0,
+      notes: '',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    const pausedWorkspace = await persistScheduleItem(
+      w.profile.id,
+      { ...targetSched, active: false },
+      w,
+      false
+    );
+    // Unrecorded future/today records for paused item are removed, past completed record remains
+    expect(
+      pausedWorkspace.records.some(
+        (r) => r.schedule_id === targetSched.id && r.scheduled_date >= todayStr
+      )
+    ).toBe(false);
+    expect(
+      pausedWorkspace.records.some(
+        (r) => r.schedule_id === targetSched.id && r.scheduled_date === pastDate
+      )
+    ).toBe(true);
+
+    const resetWorkspace = await resetScheduleToDefault(w.profile.id, pausedWorkspace, false);
+    expect(resetWorkspace.schedule.filter((s) => s.active)).toHaveLength(11);
+  });
+
+  it('validates date strings safely', () => {
+    expect(isValidDateString('2026-11-28')).toBe(true);
+    expect(isValidDateString('2026-02-30')).toBe(false);
+    expect(isValidDateString('invalid')).toBe(false);
+    expect(addDaysToDateString('2026-11-28', 29)).toBe('2026-12-27');
   });
 });

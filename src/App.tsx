@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Clock, Home, Settings, WifiOff } from 'lucide-react';
-import { buildLocalDefaultSchedule } from './data/defaultSchedule';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   calculateCompletionResult,
@@ -13,7 +12,7 @@ import {
   registerServiceWorker,
 } from './services/notificationService';
 import {
-  ensureTrackingRecordsExist,
+  ensureAndPersistTodayRecords,
   flushPendingSync,
   getPendingSyncCount,
   loadWorkspace,
@@ -21,6 +20,7 @@ import {
   persistScheduleItem,
   persistSettings,
   persistTrackingRecord,
+  resetScheduleToDefault,
   type UserWorkspaceData,
 } from './services/storageService';
 import type {
@@ -168,15 +168,18 @@ export function App() {
     };
   }, [activeUserId, remoteUserName, isRemoteUser, authChecking, remoteUserId, forceLocalMode]);
 
-  // Automatically generate today's records if midnight crosses while app is open
+  // Automatically generate and persist today's records if midnight crosses while app is open
   const todayStr = getLocalDateString(now);
+  const lastEnsuredDateRef = useRef<string>(todayStr);
   useEffect(() => {
     if (!workspace) return;
-    const hasToday = workspace.records.some((r) => r.scheduled_date === todayStr);
-    if (!hasToday) {
-      setWorkspace((prev) => (prev ? ensureTrackingRecordsExist(prev, todayStr) : prev));
-    }
-  }, [todayStr, workspace]);
+    if (lastEnsuredDateRef.current === todayStr) return;
+    lastEnsuredDateRef.current = todayStr;
+    ensureAndPersistTodayRecords(activeUserId, workspace, todayStr, isRemoteUser).then((next) => {
+      setWorkspace(next);
+      setPendingSyncCount(getPendingSyncCount(activeUserId));
+    });
+  }, [todayStr, workspace, activeUserId, isRemoteUser]);
 
   const todayItems = useMemo(() => {
     if (!workspace) return [];
@@ -361,12 +364,9 @@ export function App() {
 
   const handleResetDefaultSchedule = async () => {
     if (!workspace) return;
-    const defaults = buildLocalDefaultSchedule(activeUserId);
-    let current = workspace;
-    for (const def of defaults) {
-      current = await persistScheduleItem(activeUserId, def, current, isRemoteUser);
-    }
-    setWorkspace(current);
+    const next = await resetScheduleToDefault(activeUserId, workspace, isRemoteUser);
+    setWorkspace(next);
+    setPendingSyncCount(getPendingSyncCount(activeUserId));
   };
 
   const handleSyncNow = async () => {
@@ -570,12 +570,15 @@ export function App() {
       </nav>
 
       {/* Modals */}
-      <SkipConfirmModal
-        item={skipTarget}
-        isSubmitting={isSubmitting}
-        onConfirm={handleConfirmSkip}
-        onCancel={() => setSkipTarget(null)}
-      />
+      {skipTarget && (
+        <SkipConfirmModal
+          key={skipTarget.record.id}
+          item={skipTarget}
+          isSubmitting={isSubmitting}
+          onConfirm={handleConfirmSkip}
+          onCancel={() => setSkipTarget(null)}
+        />
+      )}
 
       {editTarget && (
         <EditRecordModal

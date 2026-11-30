@@ -1,3 +1,4 @@
+import { generateUuid } from '../lib/cryptoUtils';
 import type { ActivityType, MealDependency, ScheduleItem } from '../types/tracker';
 
 export interface DefaultScheduleSeed {
@@ -114,8 +115,8 @@ export const DEFAULT_SCHEDULE_SEEDS: DefaultScheduleSeed[] = [
 
 export function buildLocalDefaultSchedule(userId: string): ScheduleItem[] {
   const now = new Date().toISOString();
-  return DEFAULT_SCHEDULE_SEEDS.map((seed, index) => ({
-    id: `local-sched-${index + 1}`,
+  return DEFAULT_SCHEDULE_SEEDS.map((seed) => ({
+    id: generateUuid(),
     user_id: userId,
     medicine_name: seed.medicine_name,
     activity_type: seed.activity_type,
